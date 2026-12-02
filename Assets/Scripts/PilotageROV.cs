@@ -39,12 +39,16 @@ public class PilotageROV : MonoBehaviour
     // Commande de test : lateral, vertical, avant, lacet. Utilisee si commandeExterne est vrai.
     [HideInInspector] public bool commandeExterne;
     [HideInInspector] public Vector4 commande;
-    // Commandes a bascule pour piloter a la souris, sans dependance au clavier.
-    private Vector4 commandePanneau;
+    [Tooltip("Le pose ROS/Gazebo est autoritaire : les commandes sont calculees, mais la physique Unity ne deplace pas le ROV.")]
+    public bool rosPoseAuthority;
+    // Commandes clavier directes lues dans Update puis consommees en FixedUpdate.
+    private Vector4 commandeClavier;
+
+    public Vector4 CommandeEnCours => Lire();
 
     public float Profondeur => Niveau - transform.position.y;
     public float Cap => Mathf.Repeat(transform.eulerAngles.y, 360f);
-    public float Vitesse => rb != null ? rb.linearVelocity.magnitude : 0f;
+    public float Vitesse => rosPoseAuthority ? vitesseRos.magnitude : rb != null ? rb.linearVelocity.magnitude : 0f;
     public float Altitude { get; private set; } = -1f;
     public float Obstacle { get; private set; } = -1f;
     private float Niveau => Mer.Instance != null ? Mer.Instance.transform.position.y : 0f;
@@ -57,6 +61,7 @@ public class PilotageROV : MonoBehaviour
     private HeliceROV[] helices;
     private float[] etat;
     private float consigneProfondeur, consigneCap, integrale;
+    private Vector3 vitesseRos, vitesseAngulaireRos;
     private float surfaceAvant;
     private bool houlePrete;
     private Vector3 departPos;
@@ -99,6 +104,11 @@ public class PilotageROV : MonoBehaviour
 
     public void RetourDepart()
     {
+        if (rosPoseAuthority)
+        {
+            if (ombilical != null) ombilical.BasculerRappel();
+            return;
+        }
         if (ombilical != null) ombilical.Reinitialiser();
         rb.position = departPos;
         rb.rotation = departRot;
@@ -107,7 +117,11 @@ public class PilotageROV : MonoBehaviour
         System.Array.Clear(etat, 0, etat.Length);
         Verrouiller();
     }
-
+    public void RecevoirVitesseROS(Vector3 lineaire, Vector3 angulaire)
+    {
+        vitesseRos = lineaire;
+        vitesseAngulaireRos = angulaire;
+    }
     public void RegarderProfondeur(bool actif)
     {
         maintienProfondeur = actif;
@@ -116,48 +130,61 @@ public class PilotageROV : MonoBehaviour
 
     private void Update()
     {
+        // Si Unity perd le focus, ne conserve jamais une touche pressée dans l'état de commande.
+        if (!Application.isFocused)
+        {
+            commandeClavier = Vector4.zero;
+            return;
+        }
         Keyboard k = Keyboard.current;
-        if (k == null) return;
+        if (k == null) { commandeClavier = Vector4.zero; return; }
+        // Les Key de l Input System sont des positions physiques (base QWERTY), pas les legendes AZERTY.
+        commandeClavier = new Vector4(
+            Axe(k.dKey.isPressed, k.aKey.isPressed),
+            Axe(k.eKey.isPressed, k.qKey.isPressed),
+            Axe(k.wKey.isPressed, k.sKey.isPressed),
+            Axe(k.rightArrowKey.isPressed, k.leftArrowKey.isPressed));
+        // Une commande manuelle arrête immédiatement le rappel automatique du câble.
+        if (ombilical != null && ombilical.RappelActif && commandeClavier.sqrMagnitude > 0.01f)
+            ombilical.BasculerRappel();
         if (k.hKey.wasPressedThisFrame) RegarderProfondeur(!maintienProfondeur);
         if (k.gKey.wasPressedThisFrame) { maintienCap = !maintienCap; Verrouiller(); }
         if (k.kKey.wasPressedThisFrame) courantActif = !courantActif;
         if (k.rKey.wasPressedThisFrame) RetourDepart();
+        if (k.bKey.wasPressedThisFrame && ombilical != null) ombilical.BasculerRappel();
         if (k.digit1Key.wasPressedThisFrame) gain = 0.25f;
         if (k.digit2Key.wasPressedThisFrame) gain = 0.5f;
         if (k.digit3Key.wasPressedThisFrame) gain = 0.75f;
         if (k.digit4Key.wasPressedThisFrame) gain = 1f;
     }
-
     private Vector4 Lire()
     {
         if (commandeExterne) return commande;
-        if (ombilical != null && ombilical.RappelActif) return Vector4.zero;
-        Keyboard k = Keyboard.current;
-        if (commandePanneau.sqrMagnitude > 0f) return commandePanneau;
-        // En camera libre, le clavier deplace la camera et le robot tient sa position.
-        if (k == null || (equipements != null && equipements.VueLibre)) return Vector4.zero;
-        float Axe(bool plus, bool moins) => (plus ? 1f : 0f) - (moins ? 1f : 0f);
-        Vector4 clavier = new Vector4(
-            Axe(k.dKey.isPressed, k.aKey.isPressed),
-            Axe(k.eKey.isPressed, k.qKey.isPressed),
-            Axe(k.wKey.isPressed, k.sKey.isPressed),
-            Axe(k.rightArrowKey.isPressed, k.leftArrowKey.isPressed));
-        if (clavier.sqrMagnitude > 0f) return clavier;
-
-        // Manette : stick gauche = translation horizontale, stick droit = cap,
-        // gachettes = monter/descendre.
-        Gamepad pad = Gamepad.current;
-        if (pad == null) return Vector4.zero;
-        Vector2 gauche = Vector2.ClampMagnitude(pad.leftStick.ReadValue(), 1f);
-        float vertical = pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
-        return new Vector4(gauche.x, vertical, gauche.y, pad.rightStick.x.ReadValue());
+        if (ombilical != null && ombilical.RappelActif)
+        {
+            if (!rosPoseAuthority) return Vector4.zero;
+            Vector3 retour = departPos - transform.position;
+            if (retour.sqrMagnitude < 0.5f) return Vector4.zero;
+            Vector3 local = transform.InverseTransformDirection(retour.normalized);
+            return new Vector4(local.x, local.y, local.z, 0f);
+        }
+        return commandeClavier;
     }
+
+    private static float Axe(bool plus, bool moins) => (plus ? 1f : 0f) - (moins ? 1f : 0f);
 
     private static float Immersion(float y, float surface, float demi) => Mathf.Clamp01((surface - y) / (2f * demi) + 0.5f);
 
     private void FixedUpdate()
     {
         float surface = Mer.Instance != null ? Mer.Instance.Hauteur(rb.position) : 0f;
+        if (rosPoseAuthority)
+        {
+            Commander();
+            Pousser(surface, false);
+            Mesurer();
+            return;
+        }
         float immerge = Immersion(rb.position.y, surface, DemiHauteur);
 
         // Poids et poussee d'Archimede
@@ -207,7 +234,8 @@ public class PilotageROV : MonoBehaviour
         {
             float err = Profondeur - consigneProfondeur;      // positif : trop bas
             integrale = Mathf.Clamp(integrale + err * dt, -2f, 2f);
-            fy = pidProfondeur.x * err + pidProfondeur.y * integrale - pidProfondeur.z * rb.linearVelocity.y;
+            Vector3 vitesse = rosPoseAuthority ? vitesseRos : rb.linearVelocity;
+            fy = pidProfondeur.x * err + pidProfondeur.y * integrale - pidProfondeur.z * vitesse.y;
         }
 
         // Couple de lacet (N.m)
@@ -215,7 +243,10 @@ public class PilotageROV : MonoBehaviour
         float couple = cmd.w * gain * 0.3f * bras;
         if (Mathf.Abs(cmd.w) > 0.01f) consigneCap = transform.eulerAngles.y;
         else if (maintienCap)
-            couple = pdCap.x * Mathf.DeltaAngle(transform.eulerAngles.y, consigneCap) * Mathf.Deg2Rad - pdCap.y * rb.angularVelocity.y;
+        {
+            Vector3 vitesseAngulaire = rosPoseAuthority ? vitesseAngulaireRos : rb.angularVelocity;
+            couple = pdCap.x * Mathf.DeltaAngle(transform.eulerAngles.y, consigneCap) * Mathf.Deg2Rad - pdCap.y * vitesseAngulaire.y;
+        }
 
         // Repartition sur les propulseurs, selon leur orientation reelle
         float maxi = 1f;
@@ -240,19 +271,25 @@ public class PilotageROV : MonoBehaviour
         }
     }
 
-    private void Pousser(float surface)
+    private void Pousser(float surface, bool appliquerForces = true)
     {
         float lissage = 1f - Mathf.Exp(-Time.fixedDeltaTime / Mathf.Max(0.01f, tempsReponse));
         for (int i = 0; i < props.Length; i++)
         {
             etat[i] = Mathf.Lerp(etat[i], voulu[i], lissage);
             if (helices[i] != null) helices[i].commande = etat[i];
+            if (!appliquerForces) continue;
             // Une helice hors de l'eau ne pousse plus.
             float n = Immersion(props[i].position.y, surface, 0.05f);
             Vector3 p = transform.InverseTransformPoint(props[i].position);
             p.y = centreMasse.y;
             rb.AddForceAtPosition(props[i].forward * (etat[i] * pousseeMax * n), transform.TransformPoint(p));
         }
+    }
+
+    public float GetCommandePropulseur(int index)
+    {
+        return etat != null && index >= 0 && index < etat.Length ? etat[index] : 0f;
     }
 
     private void Mesurer()
@@ -280,56 +317,20 @@ public class PilotageROV : MonoBehaviour
 
     private void OnGUI()
     {
-        GUI.Box(new Rect(10, 10, 330, 92), GUIContent.none);
-        GUI.Label(new Rect(20, 14, 310, 84),
+        Matrix4x4 oldMatrix = GUI.matrix;
+        GUI.matrix = Matrix4x4.Scale(new Vector3(.86f, .86f, 1f)) * oldMatrix;
+        GUI.Box(new Rect(10, 10, 330, 110), GUIContent.none);
+        GUI.Label(new Rect(20, 14, 310, 102),
             $"<b>Profondeur {Profondeur:F2} m    Cap {Cap:000}    Vitesse {Vitesse:F2} m/s</b>" +
             $"\nFond : {Metres(Altitude)}    Devant : {Metres(Obstacle)}    Gain : {gain * 100f:F0} % (1-4)" +
             $"\nProfondeur tenue : {(maintienProfondeur ? consigneProfondeur.ToString("F2") + " m" : "non")} (H)    Cap tenu : {(maintienCap ? "oui" : "non")} (G)" +
-            $"\nCourant : {(courantActif ? courant.magnitude.ToString("F2") + " m/s" : "non")} (K)    Retour depart (R)");
-        GUI.Box(new Rect(10, Screen.height - 54, 520, 44), GUIContent.none);
-        GUI.Label(new Rect(20, Screen.height - 51, 500, 40),
-            "Z/S : avant / arriere    Q/D : gauche / droite    fleches : tourner" +
-            "\nE/A : monter / descendre    C : vue    L : phares    Manette : sticks + gachettes");
-
-        // Pavé cliquable : chaque direction reste active jusqu'au second clic ou STOP.
-        float x = Screen.width - 302f, y = Screen.height - 292f;
-        GUI.Box(new Rect(x, y, 292f, 232f), "COMMANDES ROV (clic pour activer)");
-        BoutonAxe(new Rect(x + 8, y + 30, 88, 34), "AVANT", 2, 1f);
-        BoutonAxe(new Rect(x + 100, y + 30, 88, 34), "ARRIERE", 2, -1f);
-        GUI.backgroundColor = new Color(0.72f, 0.18f, 0.16f);
-        if (GUI.Button(new Rect(x + 192, y + 30, 88, 34), "STOP")) commandePanneau = Vector4.zero;
-        GUI.backgroundColor = Color.white;
-        BoutonAxe(new Rect(x + 8, y + 70, 88, 34), "GAUCHE", 0, -1f);
-        BoutonAxe(new Rect(x + 100, y + 70, 88, 34), "DROITE", 0, 1f);
-        BoutonAxe(new Rect(x + 192, y + 70, 88, 34), "MONTER", 1, 1f);
-        BoutonAxe(new Rect(x + 8, y + 110, 88, 34), "DESCENDRE", 1, -1f);
-        BoutonAxe(new Rect(x + 100, y + 110, 88, 34), "TOURNER G", 3, -1f);
-        BoutonAxe(new Rect(x + 192, y + 110, 88, 34), "TOURNER D", 3, 1f);
-        bool rappel = ombilical != null && ombilical.RappelActif;
-        GUI.backgroundColor = rappel ? new Color(1f, 0.55f, 0.12f) : new Color(0.95f, 0.72f, 0.2f);
-        if (GUI.Button(new Rect(x + 8, y + 150, 272, 34), rappel ? "ARRÊTER LE REMBOBINAGE" : "REMBOBINER · RAPPELER LE ROV"))
-        {
-            commandePanneau = Vector4.zero;
-            if (ombilical != null) ombilical.BasculerRappel();
-        }
-        GUI.backgroundColor = Color.white;
-        string cable = ombilical == null ? "Câble non connecté" :
-            $"Câble : {ombilical.LongueurUtilisee:F0} / {ombilical.longueurTotale:F0} m · treuil {ombilical.vitesseRembobinage:F0} m/s";
-        GUI.Label(new Rect(x + 8, y + 186, 280, 20), cable);
-        GUI.Label(new Rect(x + 8, y + 205, 280, 20), "H/G : profondeur/cap   ·   R : reset");
+            $"\nCourant : {(courantActif ? courant.magnitude.ToString("F2") + " m/s" : "non")} (K)    Retour depart (R)" +
+            $"\nRappel câble : {(ombilical != null && ombilical.RappelActif ? "ACTIF (B/R ou touche directionnelle pour arrêter)" : "arrêté")}" +
+            $"\nClavier détecté : X{commandeClavier.x:F0} Y{commandeClavier.y:F0} Z{commandeClavier.z:F0} cap{commandeClavier.w:F0}");
+        GUI.Box(new Rect(10, Screen.height - 47, 560, 38), GUIContent.none);
+        GUI.Label(new Rect(20, Screen.height - 43, 540, 32),
+            "ZQSD : déplacement · E/A : profondeur · ←/→ : cap · B : rappel câble · R : départ · C : vue · L : phares");
+        GUI.matrix = oldMatrix;
     }
 
-    private void BoutonAxe(Rect zone, string texte, int axe, float sens)
-    {
-        bool actif = commandePanneau[axe] == sens;
-        GUI.backgroundColor = actif ? new Color(0.2f, 0.72f, 0.42f) : Color.white;
-        if (GUI.Button(zone, actif ? "ON " + texte : texte))
-        {
-            commandePanneau[axe] = actif ? 0f : sens;
-            // Une seule direction a la fois sur le meme axe.
-            if (!actif) commandePanneau[axe] = sens;
-        }
-        GUI.backgroundColor = Color.white;
-    }
 }
-

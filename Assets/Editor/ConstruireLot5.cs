@@ -29,6 +29,7 @@ public static class ConstruireLot5
         OmbilicalDynamique ombilical = GameObject.Find("Ombilical_BlueROV_Treuil")?.GetComponent<OmbilicalDynamique>();
         bool incomplet = rov.GetComponent<Rigidbody>() == null
             || rov.GetComponent<PilotageROV>() == null
+            || rov.GetComponent<BlueROV2RosBridge>() == null
             || ombilical == null || ombilical.longueurTotale < 300f || ombilical.tambour == null
             || ancienModele;
         if (!incomplet)
@@ -63,6 +64,12 @@ public static class ConstruireLot5
         corps.useGravity = false;
         corps.isKinematic = false;
         if (rov.GetComponent<PilotageROV>() == null) rov.AddComponent<PilotageROV>();
+        BlueROV2RosBridge rosBridge = rov.GetComponent<BlueROV2RosBridge>();
+        if (rosBridge == null) rosBridge = rov.AddComponent<BlueROV2RosBridge>();
+        rosBridge.rovRoot = rov.transform;
+        rosBridge.rovBody = corps;
+        rosBridge.publishCommands = true;
+        rosBridge.gazeboPoseDrivesUnity = true;
 
         Transform root = new GameObject(RootName).transform;
         root.position = Origin;

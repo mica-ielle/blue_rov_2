@@ -11,6 +11,28 @@ Projet Unity de simulation sous-marine autour d'un **BlueROV2**, d'un parc de si
 
 Le projet utilise **URP** et le **Input System**. Les dépendances sont listées dans `Packages/manifest.json`.
 
+## Connexion Gazebo / ROS 2
+
+Le projet inclut le package Unity **ROS-TCP-Connector** et `Assets/Scripts/BlueROV2RosBridge.cs`. Le Lot 5 ajoute le composant à la racine `BlueROV2`. La passerelle reçoit l'odométrie, la pose de vérité terrain, les joints, l'IMU, l'image, le sonar, les nuages de points, TF, l'horloge et le courant. Elle peut publier les six efforts de propulseurs (N), le tilt de caméra (rad), et facultativement le courant marin.
+
+Pour connecter les simulations :
+
+1. Sur la machine ROS 2/Gazebo, construire et lancer le **ROS-TCP-Endpoint** compatible ROS 2. Exemple d'exécution après compilation du workspace : `ros2 run ros_tcp_endpoint default_server_endpoint --ros-args -p ROS_IP:=<IP_DE_LA_MACHINE_ROS> -p ROS_TCP_PORT:=10000`.
+2. Dans Unity, ouvrir **Robotics > ROS Settings**, choisir le protocole **ROS 2**, puis saisir l'adresse IP de la machine ROS et le port `10000`.
+3. Lancer Unity en Play et démarrer Gazebo avec les topics affichés dans le composant `BlueROV2RosBridge`. Vérifier les noms/types réels avec `ros2 topic list -t`.
+4. Le pont publie les efforts Float64 des six propulseurs sur `/bluerov2/cmd_thruster1` à `6` à 20 Hz. Les touches sont lues par `PilotageROV`; au repos, les efforts retombent à zéro. En mode synchronisé, la pose Gazebo pilote le modèle Unity et la physique locale du ROV est désactivée.
+
+### Repères et lissage
+
+- Les positions ENU de Gazebo sont converties vers Unity : X Est → X, Y Nord → Z, Z Haut → Y.
+- Le `base_link` URDF a son avant sur +X, tandis que le modèle Unity a son avant sur +Z. La passerelle applique un décalage de lacet de 90° et convertit les vitesses du repère enfant FLU vers le repère du modèle Unity.
+- `OdomPrinter` conserve un tampon de poses et interpole avec un délai de 100 ms pour lisser les variations de cadence ROS-TCP. Il extrapole au plus 80 ms lors d'un bref retard réseau.
+- Le flux caméra réutilise la même texture tant que résolution et encodage restent identiques; chaque message met à jour son contenu.
+
+Si Gazebo emploie un repère différent, adapter les conversions dans `OdomPrinter.cs` et `BlueROV2RosBridge.cs`. Les types standards utilisés sont `std_msgs/Float64`, `geometry_msgs/Vector3`, `nav_msgs/Odometry`, `sensor_msgs/*`, `tf2_msgs/TFMessage` et `rosgraph_msgs/Clock`.
+
+Le ROV et le robot Gazebo ne doivent pas être commandés simultanément par deux pilotes indépendants. En mode synchronisé, Unity suit l'odométrie Gazebo et n'applique pas sa physique locale.
+
 ## Contenu
 
 - Mer animée, houle, fond marin, rochers, algues, éclairage et ambiance sous-marine.
@@ -21,15 +43,14 @@ Le projet utilise **URP** et le **Input System**. Les dépendances sont listées
 
 ## Pilotage
 
-En mode Play, utiliser le panneau **COMMANDES ROV** en bas à droite : cliquer sur une direction l'active, cliquer à nouveau l'arrête; **STOP** coupe les commandes du panneau.
+En mode Play, cliquer d'abord dans la fenêtre **Game** pour lui donner le focus. Le pilotage passe par le clavier; les aides de maintien de profondeur et de cap sont désactivées au démarrage en mode Gazebo et peuvent être activées avec H/G.
 
 - **Z / S** : avancer / reculer; **Q / D** : translation gauche / droite.
 - **E / A** : monter / descendre; **flèches gauche / droite** : tourner.
-- **Manette** : stick gauche pour avancer et se décaler, stick droit horizontal pour tourner, gâchettes pour monter ou descendre.
 - **C** : changer de caméra; **L** : phares.
 - **H / G** : maintien de profondeur / du cap; **K** : courant.
-- **R** : replacer le ROV à son point de départ; **1 à 4** : régler la puissance.
-- **REMBOBINER · RAPPELER LE ROV** : le treuil rembobine à **3 m/s** et tire le robot vers le guide fixé en haut de la rampe. Le bouton devient **ARRÊTER LE REMBOBINAGE** pendant le rappel. Le câble continue à être desservi si le ROV s'éloigne, jusqu'à la limite de 300 m.
+- **R** : rappel du câble en mode Gazebo (retour au départ en physique locale); **1 à 4** : régler la puissance.
+- **B** ou **R** : démarrer/arrêter le rappel du câble vers le guide en haut de la rampe. Le treuil rembobine à **3 m/s**; une touche directionnelle interrompt aussi le rappel et rend la main au pilotage. Le câble se déploie si le ROV s'éloigne, jusqu'à la limite de 300 m.
 - En caméra libre : clic droit + souris pour regarder; Maj pour accélérer. Le pavé à l'écran reste utilisable dans cette vue.
 
 Le câble est rendu par une ligne avec des points de guidage et une légère flèche. Son mécanisme de tension agit sur le Rigidbody du ROV; la bobine hélicoïdale représente le câble enroulé sur le tambour. Ce n'est pas une simulation physique de chaque brin du câble.
@@ -49,7 +70,9 @@ Pour refaire toute la scène, exécuter les lots dans l'ordre **1 → 2 → 3 �
 ## Où trouver le code
 
 - `Assets/Editor/ConstruireLot1.cs` à `ConstruireLot5.cs` : génération des éléments de scène depuis l'éditeur.
-- `Assets/Scripts/PilotageROV.cs` : flottabilité, traînée, propulseurs, commandes, télémétrie et interface.
+- `Assets/Scripts/PilotageROV.cs` : flottabilité, traînée, propulseurs et commandes clavier.
+- `Assets/Scripts/BlueROV2RosBridge.cs` : topics ROS, conversion des axes, publication des propulseurs et texture caméra.
+- `Assets/Scripts/OdomPrinter.cs` : réception de l'odométrie, conversion de pose/vitesse et interpolation du mouvement.
 - `Assets/Scripts/OmbilicalDynamique.cs` : longueur de câble, tension, déploiement, bobinage et rappel.
 - `Assets/Scripts/EquipementsROV.cs` : caméras et phares.
 - `Assets/Scripts/Mer.cs`, `AmbianceSousMarine.cs`, `HeliceROV.cs`, `RotorEolienne.cs` : environnement, animation et équipements.

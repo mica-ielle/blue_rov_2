@@ -86,8 +86,12 @@ public class EquipementsROV : MonoBehaviour
     private void OnGUI()
     {
         string nom = Vue == TypeVue.ROV ? "camera du ROV" : VueLibre ? "camera libre" : "poursuite";
+        Matrix4x4 oldMatrix = GUI.matrix;
+        GUI.matrix = Matrix4x4.Scale(new Vector3(.86f, .86f, 1f)) * oldMatrix;
         GUI.Box(new Rect(10, 108, 330, 46), GUIContent.none);
         GUI.Label(new Rect(20, 112, 310, 40),
             $"<b>BlueROV2</b> - vue : {nom} (C)\nPhares : {(pharesAllumes ? "allumes" : "eteints")} (L)");
+        GUI.matrix = oldMatrix;
     }
 }
+

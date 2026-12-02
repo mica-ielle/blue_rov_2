@@ -18,6 +18,8 @@ public sealed class OmbilicalDynamique : MonoBehaviour
     [Min(0.05f)] public float rayonTambour = 0.36f;
     public float raideur = 22f;
     public float amortissement = 5f;
+    [Tooltip("Desactiver la tension lorsque Gazebo simule deja le cable et le ROV.")]
+    public bool simulerTension = true;
 
     private const int EchantillonsParTroncon = 10;
     private LineRenderer ligne;
@@ -126,7 +128,7 @@ public sealed class OmbilicalDynamique : MonoBehaviour
         }
 
         float extension = longueur - longueurMax;
-        if (extension <= 0f) return;
+        if (!simulerTension || extension <= 0f) return;
 
         Vector3 versTreuil = (guideRampe.position - depart.position).normalized;
         float traction = Mathf.Clamp(raideur * extension - amortissement * Vector3.Dot(rov.linearVelocity, versTreuil), 0f, 180f);
