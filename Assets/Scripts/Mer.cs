@@ -14,8 +14,8 @@ public class Mer : MonoBehaviour
         new Vector4(0.5f, 0.9f, 0.14f, 21f),
         new Vector4(-0.3f, 1f, 0.08f, 13f)
     };
-    [Range(0f, 2f)] public float forceHoule = 1f;
-    [Range(0f, 1f)] public float cambrure = 0.6f;
+    [Range(0f, 2f)] public float forceHoule = 0.7f;
+    [Range(0f, 1f)] public float cambrure = 0.45f;
 
     private static readonly int IdVagues = Shader.PropertyToID("_MerVagues");
     private static readonly int IdReglages = Shader.PropertyToID("_MerReglages");

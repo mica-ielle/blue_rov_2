@@ -45,12 +45,12 @@ public class CameraExploration : MonoBehaviour
         if (k == null) return;
 
         Vector3 dir = Vector3.zero;
-        if (k.wKey.isPressed || k.upArrowKey.isPressed) dir += transform.forward;
-        if (k.sKey.isPressed || k.downArrowKey.isPressed) dir -= transform.forward;
-        if (k.dKey.isPressed || k.rightArrowKey.isPressed) dir += transform.right;
-        if (k.aKey.isPressed || k.leftArrowKey.isPressed) dir -= transform.right;
-        if (k.eKey.isPressed) dir += Vector3.up;
-        if (k.qKey.isPressed) dir -= Vector3.up;
+        if (k.numpad8Key.isPressed) dir += transform.forward;
+        if (k.numpad5Key.isPressed) dir -= transform.forward;
+        if (k.numpad6Key.isPressed) dir += transform.right;
+        if (k.numpad4Key.isPressed) dir -= transform.right;
+        if (k.pageUpKey.isPressed) dir += Vector3.up;
+        if (k.pageDownKey.isPressed) dir -= Vector3.up;
 
         float v = vitesse * (k.leftShiftKey.isPressed ? acceleration : 1f);
         Vector3 p = transform.position + Vector3.ClampMagnitude(dir, 1f) * (v * Time.deltaTime);
@@ -69,7 +69,7 @@ public class CameraExploration : MonoBehaviour
         GUI.Box(new Rect(10, 10, 330, 92), GUIContent.none);
         GUI.Label(new Rect(20, 15, 310, 84),
             "<b>BLUE ROV - exploration</b>\n" + etat +
-            "\nZQSD ou fleches : avancer    E / A : monter / descendre" +
+            "\nPave numerique : deplacement camera    PageUp / PageDown : altitude" +
             "\nClic droit + souris : regarder    Maj : vite");
     }
 }

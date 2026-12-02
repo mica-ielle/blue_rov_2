@@ -34,6 +34,7 @@ Les générateurs de captures `CapturesLot1.cs`, `CapturesLot2.cs` et `CapturesL
 - `CameraExploration.cs` déplace la caméra libre, la garde au-dessus du fond et permet de regarder à la souris.
 - `PilotageROV.cs` applique flottabilité, masse d'eau, traînée, courant et poussée des six propulseurs. Il affiche aussi la télémétrie et le panneau de rappel du ROV.
 - `OmbilicalDynamique.cs` dessine le câble entre l'attache arrière du robot, les guides et le treuil. Il paie automatiquement du câble jusqu'à 300 m, limite le rayon d'action, et rembobine à 3 m/s en tirant le ROV vers le sommet de la rampe.
+- `BlueROV2RosBridge.cs` relie le ROV Unity à ROS 2 via ROS-TCP-Connector. Il reçoit la télémétrie Gazebo et publie les six consignes d'effort et le tilt.
 - `EquipementsROV.cs` bascule entre vue poursuite, caméra du robot et caméra libre; il commande aussi les phares.
 - `HeliceROV.cs` anime les hélices des propulseurs selon leur commande.
 - `RotorEolienne.cs` fait tourner les pales des turbines.
@@ -60,6 +61,14 @@ Lance le **Lot 5** (il ajoute maintenant aussi les composants physiques et le pi
 ## Modèle et provenance
 
 Le modèle 3D utilisé par la scène provient de [patrickelectric/bluerov_ros_playground](https://github.com/patrickelectric/bluerov_ros_playground) : `Assets/Models/BlueRov2.dae`. Ce Collada embarque les couleurs diffuses des différentes pièces. Le constructeur de scène le charge sans remplacer ses matériaux par un matériau uniforme.
+
+## Connexion ROS 2 / Gazebo
+
+Le package `com.unity.robotics.ros-tcp-connector` est déclaré dans `Packages/manifest.json`. Le Lot 5 ajoute `BlueROV2RosBridge` au BlueROV2. Dans l'éditeur, ouvre **Robotics > ROS Settings**, choisis **ROS 2**, puis configure l'IP de la machine ROS et le port du ROS-TCP-Endpoint (par défaut `10000`). Sur cette machine, compile et lance l'endpoint pour ROS 2, par exemple `ros2 run ros_tcp_endpoint default_server_endpoint --ros-args -p ROS_IP:=<IP_ROS> -p ROS_TCP_PORT:=10000`.
+
+La passerelle s'abonne par défaut à `/bluerov2/odom`, `/bluerov2/pose_gt`, `/bluerov2/joint_states`, `/bluerov2/imu`, `/bluerov2/image`, `/bluerov2/sonar`, `/bluerov2/sonar/points`, `/bluerov2/robot_description`, `/tf`, `/tf_static`, `/clock` et `/ocean_current`. Elle publie `std_msgs/Float64` sur `/bluerov2/cmd_thruster1` à `6` et `/bluerov2/cmd_tilt`. Ces noms se modifient dans l'Inspector. Confirme les vrais noms et types dans Gazebo avec `ros2 topic list -t`.
+
+Quand `gazeboPoseDrivesUnity` est activé, la pose Gazebo est l'autorité et la physique locale du ROV est suspendue. `publishCommands` envoie les commandes du pilotage Unity en newtons. Désactive-le pour regarder seulement. Le champ `cameraTiltRad` permet de commander le tilt de caméra; `publishOceanCurrent` permet de publier le courant Unity sur `/ocean_current`. Évite d'avoir deux contrôleurs qui envoient simultanément des consignes au même ROV.
 
 `Assets/Models/BlueRov2.urdf` est une version URDF standard minimale avec le maillage et le joint fixe de la caméra. `BlueRov2.urdf.xacro` conserve la description ROS upstream, y compris ses éléments Gazebo/Xacro. L'URDF peut être importé comme robot articulé avec le [Unity Robotics URDF Importer](https://github.com/Unity-Technologies/URDF-Importer); la scène actuelle utilise directement le DAE. Le contrôleur de Unity applique la poussée physique via six points de poussée créés dans `Assets/Editor/ConstruireLot3.cs`; les six propulseurs visibles sont déjà dans le modèle 3D. Le lot 5 ajoute automatiquement `Rigidbody` et `PilotageROV`, place le BlueROV2 sur la partie immergée haute de la rampe et relie le connecteur arrière au treuil avec un câble dynamique. Le câble suit le robot et applique une traction douce lorsqu'il atteint sa longueur de déploiement.
 
